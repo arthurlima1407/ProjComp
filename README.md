@@ -48,6 +48,8 @@ cp pacientes_exemplo.txt pacientes.txt
 cp atendimentos_exemplo.txt atendimentos.txt
 ```
 
+Também há `pacientes_demonstracao.txt` e `atendimentos_demonstracao.txt` (20 pacientes e 55 atendimentos), feitos para a apresentação: a última semana tem um surto de dengue que dispara o alerta da opção 9 → 3 → 3. Use do mesmo jeito, copiando para `pacientes.txt` e `atendimentos.txt`.
+
 ## Persistência
 
 Os dados são gravados e lidos pela opção 10 do menu, em dois arquivos de texto com campos separados por `;`:
@@ -55,7 +57,12 @@ Os dados são gravados e lidos pela opção 10 do menu, em dois arquivos de text
 - `pacientes.txt`: `cpf;nome;idade;telefone`
 - `atendimentos.txt`: `cpf;data;gravidade;diagnostico;observacoes`
 
-O estado das filas não é gravado: ao reiniciar, a triagem de quem está aguardando é refeita. Linhas corrompidas são detectadas e ignoradas na leitura.
+O estado das filas não é gravado: ao reiniciar, a triagem de quem está aguardando é refeita. Linhas corrompidas (campos a mais ou a menos, CPF, idade, telefone, gravidade ou data inválidos, atendimento de CPF não cadastrado) são detectadas e ignoradas na leitura.
+
+- Os atendimentos são gravados na ordem em que aconteceram.
+- Salvar não grava nada quando não há nenhum paciente na memória, para não apagar os arquivos já existentes.
+- Carregar pede confirmação quando já existem atendimentos na memória, porque eles são trocados pelos do arquivo.
+- Nome, diagnóstico e observações não aceitam `;`, que é o separador dos campos.
 
 ## Benchmark da tabela hash
 
@@ -105,6 +112,8 @@ benchmark.cpp              experimentos de desempenho da tabela hash
 resultados_benchmark.txt   saída do benchmark
 pacientes_exemplo.txt      dados de exemplo
 atendimentos_exemplo.txt   dados de exemplo
+pacientes_demonstracao.txt     dados para a apresentacao
+atendimentos_demonstracao.txt  dados para a apresentacao
 Makefile
 ```
 

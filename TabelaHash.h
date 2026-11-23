@@ -135,6 +135,12 @@ class TabelaHash{
                 }
                 delete atual;       // so agora libera a memoria
                 totalElementos--;
+
+                // se a posicao ainda tem alguem, o no removido tinha contado como colisao
+                // quando entrou (cada lista com n nos soma n-1 colisoes). desconta.
+                if (tabela[i] != nullptr) {
+                    totalColisoes--;
+                }
                 return true;
             }
             anterior = atual;
