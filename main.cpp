@@ -1,5 +1,4 @@
-// ponto de entrada do programa e menu principal.
-// arquivo compartilhado pelos tres integrantes.
+// menu principal do sistema. arquivo compartilhado pelos tres integrantes.
 
 #include <iostream>
 #include <string>
@@ -7,40 +6,43 @@
 #include <queue>
 #include <fstream>
 #include <ctime>
+#include <iomanip>
 #include <cctype>
 #include "Gravidade.h"
 #include "Paciente.h"
 #include "Atendimento.h"
 #include "TabelaHash.h"
 #include "Historico.h"
+#include "ArvoreAVL.h"
 
-// SetConsoleOutputCP so existe no windows. sem esta guarda o arquivo nao
-// compila no linux nem no mac, onde windows.h nao existe.
+// windows.h so existe no windows; a guarda deixa compilar no linux e no mac.
 #ifdef _WIN32
 #include <windows.h>
 #endif
 
 using namespace std;
 
-// indice global de pacientes: cpf -> paciente.
-// e o que permite achar qualquer paciente em tempo constante, sem varrer a base inteira. modulo do arthur.
+// indice de pacientes: cpf -> paciente, busca em O(1). (arthur)
 
-// declarado fora de qualquer funcao (variavel global) para que todas as funcoes do menu possam usar a mesma tabela.
 TabelaHash<string, Paciente> indicePacientes;
 
-// indice de historicos: cpf -> ponteiro para a lista duplamente encadeada do paciente. modulo do paulo.
+// indice de historicos: cpf -> lista duplamente encadeada do paciente. (paulo)
 TabelaHash<string, Historico*> indiceHistoricos;
 
-//Mateus: Guarda todos os atendimentos (triagens) na ordem em que aconteceram. Os relatorios da opcao 8 leem daqui.
+//Mateus: Guarda todos os atendimentos (triagens) na ordem em que aconteceram. Os relatorios da opcao 9 leem daqui.
 vector<Atendimento> atendimentos;
 //Mateus: Duas filas: a prioritaria (Vermelho e Laranja) e a normal (Amarelo, Verde e Azul). As duas saem por gravidade.
 //Mateus: As filas guardam Atendimento (e nao Paciente), o paciente e achado depois pelo cpf na tabela hash.
 queue<Atendimento> FilaNormal;
 queue<Atendimento> FilaPrioritaria;
 
+// (Paulo) indice por data: arvore AVL de data (aaaammdd) -> atendimentos. usada na opcao 7.
+ArvoreAVL<int, Atendimento> indiceDatas;
+
 // prototipos: estas funcoes sao definidas mais abaixo, mas usadas antes.
 void relatoriosOrdenados();
-void ordenarPorGravidade(vector<Atendimento>& v);
+int dataParaNumero(string data);
+string padronizar(string texto);
 
 // desenha o menu na tela.
 void exibirMenu() {
@@ -53,19 +55,17 @@ void exibirMenu() {
     cout << "  4 - Consultar prontuario por CPF\n";
     cout << "  5 - Navegar historico do paciente\n";
     cout << "  6 - Ver recorrencia de diagnosticos\n";
-    cout << "  7 - Ver estado atual da fila\n";
-    cout << "  8 - Relatorios e estatisticas\n";
-    cout << "  9 - Salvar / Carregar dados\n";
+    cout << "  7 - Consultar atendimentos por periodo\n";
+    cout << "  8 - Ver estado atual da fila\n";
+    cout << "  9 - Relatorios e estatisticas\n";
+    cout << " 10 - Salvar / Carregar dados\n";
     cout << "  0 - Sair\n";
     cout << "--------------------------------------\n";
     cout << "  Opcao: ";
 }
 
-// le um numero digitado pelo usuario com seguranca.
-//
-// problema que resolve: se o usuario digitar uma letra, o cin entra em estado de falha e para de ler qualquer coisa. o laco do menu ficaria repetindo para sempre
-// cin.clear() tira o cin do estado de falha.
-// cin.ignore(10000, '\n') descarta o que sobrou ate o fim da linha.
+// le um numero do teclado. se o usuario digitar letra, limpa o erro do cin
+// e pergunta de novo, em vez de travar o menu.
 int lerOpcao() {
     int valor;
     while (!(cin >> valor)) {
@@ -73,15 +73,12 @@ int lerOpcao() {
         cin.ignore(10000, '\n');
         cout << "Entrada invalida. Digite um numero: ";
     }
-    // descarta o resto da linha. sem isto, o primeiro getline depois do menu
-    // leria o enter que sobrou e voltaria uma string vazia.
+    // descarta o resto da linha para o proximo getline nao ler vazio.
     cin.ignore(10000, '\n');
     return valor;
 }
 
-// confere se o texto e formado so por digitos.
-// usada tanto na validacao do cadastro quanto na leitura dos arquivos.
-// e ela que evita passar lixo para o stoi, que lancaria excecao.
+// confere se o texto tem so digitos. evita passar lixo para o stoi.
 bool apenasDigitos(const string& texto) {
     if (texto.empty()) {
         return false;
@@ -99,11 +96,7 @@ bool apenasDigitos(const string& texto) {
 // ============================================================
 
 // ------------------------------------------------------------
-// VALIDACAO DAS ENTRADAS DO CADASTRO
-//
-// todas as leituras usam getline e validam o texto antes de converter.
-// ler como texto, e nao direto com cin >> int, evita que o cin entre em
-// estado de falha quando o usuario digita uma letra onde se espera numero.
+// VALIDACAO DO CADASTRO: le tudo como texto e valida antes de converter.
 // ------------------------------------------------------------
 
 // cpf: exatamente 11 digitos, sem ponto, traco ou letra.
@@ -125,10 +118,7 @@ string lerCpf() {
     }
 }
 
-// nome: nao pode ficar em branco nem conter digito.
-// nao filtro acento nem espaco: "Jose da Conceicao" e um nome valido, e
-// caractere acentuado ocupa mais de um byte, entao testar letra por letra
-// rejeitaria nomes corretos. por isso a regra e pela negativa: sem numero.
+// nome: nao pode ficar em branco nem ter numero. acento e espaco sao aceitos.
 string lerNome() {
     string nome;
     while (true) {
@@ -137,9 +127,15 @@ string lerNome() {
 
         bool temLetra = false;
         bool temDigito = false;
+        bool temSeparador = false;
         for (size_t i = 0; i < nome.size(); i++) {
             if (nome[i] >= '0' && nome[i] <= '9') {
                 temDigito = true;
+            }
+            // o ';' separa os campos no pacientes.txt. se ficasse no nome, a linha
+            // ganharia um campo a mais e o paciente sumiria no carregar.
+            if (nome[i] == ';') {
+                temSeparador = true;
             }
             if (nome[i] != ' ') {
                 temLetra = true;
@@ -154,13 +150,15 @@ string lerNome() {
             cout << "  O nome nao pode conter numeros.\n";
             continue;
         }
+        if (temSeparador) {
+            cout << "  O nome nao pode conter ';'.\n";
+            continue;
+        }
         return nome;
     }
 }
 
 // idade: numero inteiro de 0 a 130.
-// o limite de 3 caracteres antes do stoi evita estourar o int com um
-// numero gigante, que faria o stoi lancar out_of_range.
 int lerIdade() {
     string texto;
     while (true) {
@@ -184,10 +182,7 @@ int lerIdade() {
     }
 }
 
-// telefone: 10 ou 11 digitos, com DDD e sem formatacao.
-// 10 digitos e telefone fixo, 11 e celular, que tem o nono digito.
-// nao aceito parentese, espaco nem traco para o numero ficar gravado
-// sempre no mesmo formato no arquivo.
+// telefone: 10 ou 11 digitos com DDD, so numeros.
 string lerTelefone() {
     string telefone;
     while (true) {
@@ -211,8 +206,7 @@ void cadastrarPaciente() {
     cout << "\n";
     string cpf = lerCpf();
 
-    // a busca antes da insercao evita cpf duplicado.
-    // buscar devolve nullptr quando nao encontra, entao "diferente de nullptr" significa "ja existe".
+    // recusa cpf que ja esta cadastrado.
     if (indicePacientes.buscar(cpf) != nullptr) {
         cout << "Ja existe paciente cadastrado com este CPF.\n";
         return;
@@ -227,17 +221,8 @@ void cadastrarPaciente() {
     cout << "Paciente cadastrado.\n";
 }
 
-// ------------------------------------------------------------
-// PONTE ENTRE O MODULO DO MATEUS E O DO PAULO
-//
-// a triagem do mateus cria um Atendimento e o guarda no vector dele.
-// esta funcao guarda o MESMO atendimento tambem na lista duplamente
-// encadeada do paciente, que e o que a opcao 4 exibe e o que as opcoes
-// 5 e 6 vao usar.
-//
-// sem esta ponte o indiceHistoricos nunca recebe nada e o historico
-// aparece sempre vazio.
-// ------------------------------------------------------------
+// ponte entre os modulos: guarda o atendimento da triagem tambem no
+// historico (lista duplamente encadeada) do paciente.
 void registrarNoHistorico(const Atendimento& atendimento) {
     string cpf = atendimento.getCpfPaciente();
 
@@ -252,10 +237,17 @@ void registrarNoHistorico(const Atendimento& atendimento) {
         historico = *ponteiro;
     }
 
-    // Historico::inserir recebe ponteiro nao-const e guarda uma copia,
-    // entao passamos o endereco de uma copia local.
+    // inserir recebe ponteiro e guarda uma copia.
     Atendimento copia = atendimento;
     historico->inserir(&copia);
+}
+
+// (Paulo) guarda o atendimento tambem no indice por data (arvore AVL).
+void indexarPorData(const Atendimento& atendimento) {
+    int chave = dataParaNumero(atendimento.getData());
+    if (chave != 0) {
+        indiceDatas.inserir(chave, atendimento);
+    }
 }
 
 // opcao 4: busca o paciente pelo cpf e mostra a ficha.
@@ -264,7 +256,7 @@ void consultarProntuario() {
     cout << "\nCPF: ";
     cin >> cpf;
 
-    // guarda o retorno em um ponteiro e so acessa depois de conferir que nao e nullptr. acessar um ponteiro nulo derruba o programa.
+    // so acessa o ponteiro depois de conferir que nao e nullptr.
     Paciente* p = indicePacientes.buscar(cpf);
     if (p == nullptr) {
         cout << "Paciente nao encontrado.\n";
@@ -296,24 +288,30 @@ void consultarProntuario() {
 }
 
 // ------------------------------------------------------------
-// PERSISTENCIA EM ARQUIVO (arthur, sobre a base do paulo)
-//
-// dois arquivos texto, campos separados por ponto e virgula:
+// PERSISTENCIA EM ARQUIVO (campos separados por ';')
 //   pacientes.txt      cpf;nome;idade;telefone
 //   atendimentos.txt   cpf;data;gravidade;diagnostico;observacoes
-//
-// a gravidade e gravada como numero (0 a 4), que e o valor do enum.
-// por causa do separador, nenhum campo pode conter ';' - uma linha assim
-// e tratada como invalida e ignorada.
-//
-// decisao: o estado das filas NAO e gravado. um pronto-socorro que
-// reinicia o sistema refaz a triagem de quem esta na sala de espera.
-// os atendimentos ja feitos, esses sim, precisam sobreviver.
+// as filas nao sao gravadas: ao reiniciar, a triagem e refeita.
 // ------------------------------------------------------------
 
-// quebra a linha em campos separados por ';'.
-// devolve false se a quantidade de campos for diferente da esperada,
-// que e como uma linha corrompida e detectada antes de ser convertida.
+// pergunta S/N antes de uma acao que apaga dados. so aceita S ou N.
+bool confirmar(const string& pergunta) {
+    string resposta;
+    while (true) {
+        cout << pergunta << " (S/N): ";
+        getline(cin, resposta);
+
+        if (resposta == "S" || resposta == "s") {
+            return true;
+        }
+        if (resposta == "N" || resposta == "n") {
+            return false;
+        }
+        cout << "  Digite S ou N.\n";
+    }
+}
+
+// divide a linha pelos ';'. devolve false se o numero de campos estiver errado.
 bool dividirLinha(const string& linha, string campos[], int esperado) {
     size_t inicio = 0;
 
@@ -337,11 +335,7 @@ bool dividirLinha(const string& linha, string campos[], int esperado) {
     return true;
 }
 
-// apaga todos os Historico alocados com new e esvazia o indice.
-//
-// a TabelaHash libera os proprios nos no destrutor dela, mas nao sabe que o
-// valor guardado e um ponteiro para um objeto que tambem precisa ser apagado.
-// por isso a limpeza e feita aqui, do lado de quem criou os objetos.
+// apaga os Historico criados com new e esvazia o indice.
 void limparHistoricos() {
     vector<string> chaves = indiceHistoricos.listarChaves();
 
@@ -379,16 +373,9 @@ void salvarPacientes() {
     cout << chaves.size() << " paciente(s) gravados em pacientes.txt.\n";
 }
 
-// grava o historico de atendimentos de todos os pacientes.
-//
-// a gravacao sai do Historico, e nao do vector do mateus, porque a LDE
-// guarda os atendimentos de cada paciente em ordem cronologica. o vector
-// esta ordenado por gravidade, entao gravar a partir dele embaralharia
-// a ordem das consultas de cada paciente.
-//
-// observacao: percorrer o historico move o cursor da lista do Paulo, entao
-// salvar deixa o cursor de cada paciente no ultimo atendimento. isso so
-// afeta quem estiver no meio de uma navegacao (opcao 5) ao salvar.
+// grava os atendimentos a partir do vector atendimentos, que guarda tudo na
+// ordem em que aconteceu. antes era pela tabela de historicos, e o arquivo saia
+// agrupado por paciente, fora da ordem real dos atendimentos.
 void salvarAtendimentos() {
     ofstream arquivo("atendimentos.txt");
     if (!arquivo.is_open()) {
@@ -396,39 +383,20 @@ void salvarAtendimentos() {
         return;
     }
 
-    vector<string> chaves = indiceHistoricos.listarChaves();
-    int gravados = 0;
-
-    for (size_t i = 0; i < chaves.size(); i++) {
-        Historico** ponteiro = indiceHistoricos.buscar(chaves[i]);
-        if (ponteiro == nullptr) {
-            continue;
-        }
-        Historico* historico = *ponteiro;
-
-        // irParaInicio devolve false quando o historico esta vazio
-        if (historico->irParaInicio()) {
-            do {
-                Atendimento a = historico->atual();
-                arquivo << chaves[i] << ";"
-                        << a.getData() << ";"
-                        << (int)a.getGravidade() << ";"
-                        << a.getDiagnostico() << ";"
-                        << a.getObservacoes() << "\n";
-                gravados++;
-            } while (historico->proximo());
-        }
+    for (size_t i = 0; i < atendimentos.size(); i++) {
+        Atendimento a = atendimentos[i];
+        arquivo << a.getCpfPaciente() << ";"
+                << a.getData() << ";"
+                << (int)a.getGravidade() << ";"
+                << a.getDiagnostico() << ";"
+                << a.getObservacoes() << "\n";
     }
 
     arquivo.close();
-    cout << gravados << " atendimento(s) gravados em atendimentos.txt.\n";
+    cout << atendimentos.size() << " atendimento(s) gravados em atendimentos.txt.\n";
 }
 
-// le os dados cadastrais dos pacientes.
-//
-// a leitura e aditiva: cpf que ja existe na memoria e ignorado, porque o
-// cpf e chave unica e a propria tabela hash recusa a insercao. o retorno de
-// inserir e o que diz se o paciente entrou de fato.
+// le os pacientes do arquivo. cpf que ja esta na memoria e ignorado.
 void carregarPacientes() {
     ifstream arquivo("pacientes.txt");
     if (!arquivo.is_open()) {
@@ -446,6 +414,21 @@ void carregarPacientes() {
         }
 
         if (!dividirLinha(linha, campos, 4) || !apenasDigitos(campos[2])) {
+            invalidos++;
+            continue;
+        }
+
+        // mesmas regras do cadastro: cpf com 11 digitos, idade ate 130 e
+        // telefone com 10 ou 11 digitos. linha editada errado a mao e pulada.
+        if (!apenasDigitos(campos[0]) || campos[0].size() != 11) {
+            invalidos++;
+            continue;
+        }
+        if (campos[2].size() > 3 || stoi(campos[2]) > 130) {
+            invalidos++;
+            continue;
+        }
+        if (!apenasDigitos(campos[3]) || campos[3].size() < 10 || campos[3].size() > 11) {
             invalidos++;
             continue;
         }
@@ -470,13 +453,8 @@ void carregarPacientes() {
     }
 }
 
-// le os atendimentos e reconstroi as DUAS estruturas que os guardam:
-// o vector do mateus (usado pelos relatorios) e uma lista duplamente
-// encadeada por paciente (usada pelo prontuario).
-//
-// diferente dos pacientes, a leitura aqui e substitutiva: as duas
-// estruturas sao esvaziadas antes. atendimento nao tem chave unica, entao
-// nada impediria que uma segunda leitura duplicasse tudo em silencio.
+// le os atendimentos e reconstroi o vector, os historicos e a arvore.
+// esvazia tudo antes, para uma segunda leitura nao duplicar os dados.
 void carregarAtendimentos() {
     ifstream arquivo("atendimentos.txt");
     if (!arquivo.is_open()) {
@@ -486,10 +464,11 @@ void carregarAtendimentos() {
 
     limparHistoricos();
     atendimentos.clear();
+    indiceDatas.limpar();
 
     string linha;
     string campos[5];
-    int carregados = 0, invalidos = 0;
+    int carregados = 0, invalidos = 0, semPaciente = 0;
 
     while (getline(arquivo, linha)) {
         if (linha.empty()) {
@@ -507,26 +486,39 @@ void carregarAtendimentos() {
             continue;
         }
 
+        // data fora do formato dd/mm/aaaa: linha invalida.
+        if (dataParaNumero(campos[1]) == 0) {
+            invalidos++;
+            continue;
+        }
+
+        // atendimento de um cpf que nao esta cadastrado nao tem dono: o prontuario
+        // e os relatorios nao achariam o paciente. por isso ele e pulado.
+        if (indicePacientes.buscar(campos[0]) == nullptr) {
+            semPaciente++;
+            continue;
+        }
+
         Atendimento a(campos[0], campos[1], (Gravidade)codigoGravidade, campos[3], campos[4]);
 
         atendimentos.push_back(a);      // estrutura do mateus
-        registrarNoHistorico(a);        // estrutura do paulo
+        registrarNoHistorico(a);        // estrutura do paulo: lista por paciente
+        indexarPorData(a);              // estrutura do paulo: arvore por data
         carregados++;
     }
 
     arquivo.close();
 
-    // o mateus mantem o vector ordenado por gravidade; restaura essa ordem
-    // depois da carga, que veio em ordem de arquivo.
-    ordenarPorGravidade(atendimentos);
-
     cout << carregados << " atendimento(s) carregados.\n";
     if (invalidos > 0) {
         cout << invalidos << " linha(s) invalidas foram puladas.\n";
     }
+    if (semPaciente > 0) {
+        cout << semPaciente << " atendimento(s) de CPF nao cadastrado foram pulados.\n";
+    }
 }
 
-// opcao 9: gravar e ler os dados em arquivo, para nao perder tudo ao fechar.
+// opcao 10: grava e le os dados em arquivo.
 void salvarCarregarDados() {
     cout << "\n  1 - Salvar dados\n";
     cout << "  2 - Carregar dados\n";
@@ -537,12 +529,28 @@ void salvarCarregarDados() {
 
     switch (opcao) {
         case 1:
+            // com a memoria vazia (o programa acabou de abrir e ninguem carregou nem
+            // cadastrou), salvar apagaria os dados ja gravados. entao nao salva.
+            if (indicePacientes.tamanho() == 0) {
+                cout << "Nao ha nenhum dado carregado ou cadastrado para salvar.\n";
+                cout << "Para usar os dados ja gravados, escolha Carregar.\n";
+                break;
+            }
             salvarPacientes();
             salvarAtendimentos();
             break;
         case 2:
-            // os pacientes vem primeiro: o historico so faz sentido para
-            // quem ja esta cadastrado.
+            // o carregar troca os atendimentos da memoria pelos do arquivo. triagens
+            // feitas e nao salvas sumiriam do prontuario e dos relatorios.
+            if (!atendimentos.empty()) {
+                cout << "Ja existem " << atendimentos.size() << " atendimento(s) na memoria.\n";
+                cout << "Os que nao foram salvos serao perdidos (as filas continuam como estao).\n";
+                if (!confirmar("Carregar mesmo assim?")) {
+                    cout << "Nada foi carregado.\n";
+                    break;
+                }
+            }
+            // pacientes primeiro: o historico depende deles.
             carregarPacientes();
             carregarAtendimentos();
             break;
@@ -554,13 +562,13 @@ void salvarCarregarDados() {
     }
 }
 
-// opcao 8: numeros do sistema. as tres primeiras linhas servem de material para a analise de desempenho da tabela hash.
+// opcao 9: numeros da tabela hash e relatorios ordenados.
 void relatorios() {
     cout << "\nPacientes cadastrados: " << indicePacientes.tamanho() << "\n";
     cout << "Colisoes na tabela hash: " << indicePacientes.colisoes() << "\n";
     cout << "Fator de carga: " << indicePacientes.fatorDeCarga() << "\n";
 
-    //Mateus: submenu dos relatorios da opcao 8 (lista por diagnostico, por CPF e analise de doencas)
+    //Mateus: submenu dos relatorios da opcao 9 (lista por diagnostico, por CPF e analise de doencas)
     relatoriosOrdenados();
 }
 
@@ -607,6 +615,43 @@ void organizarFila(queue<Atendimento>& fila){
     }
 }
 
+//Mateus: Confere se o paciente ja esta esperando em uma fila. Recebe uma COPIA da fila (sem &),
+//Mateus: entao os pop() nao tiram ninguem da fila de verdade.
+bool estaNaFila(queue<Atendimento> copia, string cpf){
+    while(!copia.empty()){
+        if(copia.front().getCpfPaciente() == cpf){
+            return true;
+        }
+        copia.pop();
+    }
+    return false;
+}
+
+//Mateus: Le uma linha de texto para a triagem. Nao aceita ';' (e o separador do arquivo, uma linha com ';' seria
+//Mateus: descartada ao carregar) e, se obrigatorio for true, tambem nao aceita o texto vazio.
+string lerTextoTriagem(string pergunta, bool obrigatorio){
+    string texto;
+    while(true){
+        cout << pergunta;
+        getline(cin, texto);
+        if(texto.find(';') != string::npos){
+            cout << "Nao use ponto e virgula (;).\n";
+            continue;
+        }
+        bool soEspaco = true;
+        for(int i = 0; i < (int)texto.size(); i++){
+            if(texto[i] != ' '){
+                soEspaco = false;
+            }
+        }
+        if(obrigatorio && soEspaco){
+            cout << "Esse campo nao pode ficar em branco.\n";
+            continue;
+        }
+        return texto;
+    }
+}
+
 //Mateus: Opcao 2. Busca o paciente pelo CPF, pede situacao, doenca e cor, cria o Atendimento, guarda no vector
 //Mateus: e no historico do paciente e coloca na fila certa (prioritaria ou normal), ja na ordem de gravidade.
 void realizarTriagem() {
@@ -623,15 +668,17 @@ void realizarTriagem() {
         cout << "Paciente nao encontrado. Cadastre o paciente antes da triagem.\n";
         return;
     }
+    //Mateus: o mesmo paciente nao pode estar duas vezes na fila.
+    if(estaNaFila(FilaPrioritaria, cpf) || estaNaFila(FilaNormal, cpf)){
+        cout << "Esse paciente ja esta aguardando na fila.\n";
+        return;
+    }
 
     //Mateus: descarta o \n que o cin >> deixou no buffer, senao o primeiro getline le uma linha vazia.
     cin.ignore(1000, '\n');
 
-    cout << "Insira uma descrição da situação do paciente:\n";
-    getline(cin, situa);
-
-    cout << "Insira o problema ou doença que o paciente tem:\n";
-    getline(cin, prob);
+    situa = lerTextoTriagem("Insira uma descrição da situação do paciente:\n", false);
+    prob = lerTextoTriagem("Insira o problema ou doença que o paciente tem:\n", true);
 
     while(true){
     cout << "Insira o nivel de gravidade do paciente de acordo com o número de cada cor: \n0.Vermelho \n1.Laranja \n2.Amarelo \n3.Verde \n4.Azul\n";
@@ -651,9 +698,9 @@ void realizarTriagem() {
     Atendimento novoAtendimento(p->getCpf(), dataAtual(), gravidade, prob, situa);
     atendimentos.push_back(novoAtendimento);
 
-    // registra o mesmo atendimento na lista duplamente encadeada do paciente,
-    // que e o que alimenta o prontuario (opcao 4) e a navegacao (opcoes 5 e 6).
+    // guarda tambem no historico do paciente e no indice por data.
     registrarNoHistorico(novoAtendimento);
+    indexarPorData(novoAtendimento);
 
     if(gravidade < AMARELO){
         FilaPrioritaria.push(novoAtendimento);
@@ -787,7 +834,7 @@ void mostrarFila(queue<Atendimento> copia, string nomeFila){
     }
 }
 
-//Mateus: Opcao 7. Mostra quem esta esperando nas duas filas, na ordem em que vai ser chamado, sem tirar ninguem.
+//Mateus: Opcao 8. Mostra quem esta esperando nas duas filas, na ordem em que vai ser chamado, sem tirar ninguem.
 void verEstadoDaFila() {
     if(FilaPrioritaria.empty() && FilaNormal.empty()){
         cout << "\nNao ha pacientes aguardando.\n";
@@ -800,27 +847,40 @@ void verEstadoDaFila() {
 }
 
 // ============================================================
-// MATEUS - relatorios ordenados (opcao 8)
+// MATEUS - relatorios ordenados (opcao 9)
 // ============================================================
 
 //Mateus: Os relatorios ordenam uma COPIA do vector atendimentos, para o original continuar na ordem em que os atendimentos aconteceram.
 
 //Mateus: MERGE SORT usado nos dois relatorios: pelo diagnostico (opcao 1) e pelo CPF (opcao 2).
-//Mateus: Escolhi o Merge porque ele é ESTAVEL: quando dois atendimentos empatam (mesmo diagnostico ou mesmo CPF),
-//Mateus: eles continuam na ordem em que estavam no vector, ou seja, na ordem em que aconteceram.
-//Mateus: O bool porCpf escolhe o campo: true = ordena pelo CPF, false = ordena pelo diagnostico.
+//Mateus: Escolhi o Merge porque ele é ESTAVEL e sempre O(n log n). Quando dois atendimentos tem o mesmo diagnostico
+//Mateus: (ou o mesmo CPF), o desempate e pela data, entao cada grupo sai em ordem cronologica.
+//Mateus: O bool porCpf escolhe o campo: true = ordena pelo CPF, false = ordena pelo diagnostico. Empate: pela data.
 //Mateus: intercalar junta duas metades que ja estao ordenadas: v[inicio..meio] e v[meio+1..fim].
 void intercalar(vector<Atendimento>& v, int inicio, int meio, int fim, bool porCpf){
     vector<Atendimento> temp;
     int i = inicio;
     int j = meio + 1;
     while(i <= meio && j <= fim){
-        bool pegaEsquerda;
+        //Mateus: chave de cada lado: o CPF ou o diagnostico em minusculo ("Gripe" e "gripe" ficam juntos)
+        string chaveEsq;
+        string chaveDir;
         if(porCpf){
-            pegaEsquerda = v[i].getCpfPaciente() <= v[j].getCpfPaciente();     //o '=' e o que deixa estavel
+            chaveEsq = v[i].getCpfPaciente();
+            chaveDir = v[j].getCpfPaciente();
         }
         else{
-            pegaEsquerda = v[i].getDiagnostico() <= v[j].getDiagnostico();
+            chaveEsq = padronizar(v[i].getDiagnostico());
+            chaveDir = padronizar(v[j].getDiagnostico());
+        }
+        bool pegaEsquerda;
+        if(chaveEsq != chaveDir){
+            pegaEsquerda = chaveEsq < chaveDir;
+        }
+        else{
+            //Mateus: empate: desempata pela data, do mais antigo para o mais recente. O '<=' mantem a ordem original
+            //Mateus: quando a data tambem e igual, e e isso que deixa o Merge estavel.
+            pegaEsquerda = dataParaNumero(v[i].getData()) <= dataParaNumero(v[j].getData());
         }
         if(pegaEsquerda){
             temp.push_back(v[i]);
@@ -872,7 +932,7 @@ void exibirAtendimento(const Atendimento& atendimento){
 // ============================================================
 // MATEUS - analise de doencas: ocorrencia, preparo e previsao
 // ============================================================
-//Mateus: Essa parte usa o vector atendimentos (os feitos na triagem e os carregados do arquivo na opcao 9).
+//Mateus: Essa parte usa o vector atendimentos (os feitos na triagem e os carregados do arquivo na opcao 10).
 //Mateus: Nao muda nada nos dados, so le e calcula.
 
 //Mateus: Deixa o diagnostico todo em minusculo, para "Gripe", "GRIPE" e "gripe" contarem como a mesma doenca.
@@ -888,14 +948,27 @@ string padronizar(string texto){
 //Mateus: Transforma "dd/mm/aaaa" em um numero aaaammdd (ex.: 01/11/2026 vira 20261101).
 //Mateus: Assim da para comparar datas com < e >, porque o ano vem primeiro, depois o mes e depois o dia.
 int dataParaNumero(string data){
-    // a data pode vir de um arquivo editado a mao; sem esta checagem o stoi
-    // lanca excecao e derruba o programa.
+    // confere o formato antes de converter; data invalida devolve 0.
     if(data.size() != 10 || data[2] != '/' || data[5] != '/'){
+        return 0;
+    }
+    if(!apenasDigitos(data.substr(0, 2)) || !apenasDigitos(data.substr(3, 2)) || !apenasDigitos(data.substr(6, 4))){
         return 0;
     }
     int dia = stoi(data.substr(0, 2));      //substr(inicio, tamanho) pega um pedaco da string; stoi converte para int
     int mes = stoi(data.substr(3, 2));
     int ano = stoi(data.substr(6, 4));
+    if(mes < 1 || mes > 12){
+        return 0;
+    }
+    //Mateus: quantos dias tem cada mes. Fevereiro tem 29 no ano bissexto (divisivel por 4 e nao por 100, ou divisivel por 400).
+    int diasNoMes[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    if((ano % 4 == 0 && ano % 100 != 0) || ano % 400 == 0){
+        diasNoMes[1] = 29;
+    }
+    if(dia < 1 || dia > diasNoMes[mes - 1]){
+        return 0;
+    }
     return ano * 10000 + mes * 100 + dia;
 }
 
@@ -1052,13 +1125,24 @@ int casosNoDia(string doenca, string data){
 Mateus: Comparacao entre os dias e previsao.
 Para cada doenca:
 - mostra quantos casos teve em cada dia
+- usa so os ultimos 7 dias que tiveram atendimento
 - compara o ULTIMO dia com a MEDIA dos dias anteriores -> tendencia (subindo, estavel ou caindo)
 - previsao para o proximo dia = media dos ultimos 3 dias (media movel). E uma estimativa simples, nao e exata.
 - ALERTA de possivel surto: ultimo dia com pelo menos 3 casos e pelo menos o dobro da media anterior.
 Precisa de atendimentos em pelo menos 2 datas diferentes para comparar.
 */
 void tendenciaEPrevisao(){
-    vector<string> datas = datasDistintas();
+    vector<string> todasDatas = datasDistintas();
+    //Mateus: so os ultimos 7 dias com atendimento entram na conta. Comparar com o ano inteiro deixaria a media
+    //Mateus: quase zero, e qualquer caso novo pareceria "SUBINDO".
+    vector<string> datas;
+    int primeiro = 0;
+    if((int)todasDatas.size() > 7){
+        primeiro = todasDatas.size() - 7;
+    }
+    for(int i = primeiro; i < (int)todasDatas.size(); i++){
+        datas.push_back(todasDatas[i]);
+    }
     if(datas.size() < 2){
         cout << "\nPara comparar e prever e preciso ter atendimentos em pelo menos 2 dias diferentes.\n";
         return;
@@ -1070,6 +1154,14 @@ void tendenciaEPrevisao(){
         vector<int> casos;      //casos[d] = casos dessa doenca no dia datas[d]
         for(int d = 0; d < (int)datas.size(); d++){
             casos.push_back(casosNoDia(doenca, datas[d]));
+        }
+        //Mateus: doenca sem nenhum caso nesses dias nao aparece, para a tela nao ficar cheia de zeros.
+        int totalJanela = 0;
+        for(int d = 0; d < (int)casos.size(); d++){
+            totalJanela += casos[d];
+        }
+        if(totalJanela == 0){
+            continue;
         }
         cout << "\n" << doenca << ": ";
         for(int d = 0; d < (int)casos.size(); d++){
@@ -1191,11 +1283,11 @@ void relatoriosOrdenados(){
             int repeticoes = 1;
             for(int i = 0; i < (int)copia.size(); i++){
                 exibirAtendimento(copia[i]);
-                if(i + 1 < (int)copia.size() && copia[i + 1].getDiagnostico() == copia[i].getDiagnostico()){
+                if(i + 1 < (int)copia.size() && padronizar(copia[i + 1].getDiagnostico()) == padronizar(copia[i].getDiagnostico())){
                     repeticoes++;
                 }
                 else{
-                    cout << "   -> " << copia[i].getDiagnostico() << ": " << repeticoes << " atendimento(s)\n";
+                    cout << "   -> " << padronizar(copia[i].getDiagnostico()) << ": " << repeticoes << " atendimento(s)\n";
                     repeticoes = 1;
                 }
             }
@@ -1223,14 +1315,140 @@ void relatoriosOrdenados(){
 // PAULO - prontuario e indice temporal
 // ============================================================
 
-// opcao 5: percorre o historico do paciente nos dois sentidos.e o que justifica a lista duplamente encadeada em vez da simples.
+// opcao 5: percorre o historico do paciente nos dois sentidos. e o que justifica a lista duplamente encadeada em vez da simples.
 void navegarHistorico() {
-    cout << "\n[TODO Paulo] Percorrer a LDE (anterior / proxima).\n";
+    string cpf;
+    cout << "\nCPF: ";
+    cin >> cpf;
+
+    Historico** historicoPonteiro = indiceHistoricos.buscar(cpf);
+    if (historicoPonteiro == nullptr || (*historicoPonteiro)->vazio()) {
+        cout << "Este paciente ainda nao tem atendimentos registrados.\n";
+        return;
+    }
+
+    Historico* historicoPaciente = *historicoPonteiro;
+
+    // nao chama irParaInicio()/irParaFim() aqui: o cursor continua de onde a ultima
+    // navegacao (ou insercao) deixou, sem resetar a posicao a cada vez que o menu abre.
+    char opcao;
+    do {
+        Atendimento a = historicoPaciente->atual();
+        cout << "\n--- Atendimento (" << cpf << ") ---\n";
+        cout << "Data: " << a.getData() << endl;
+        cout << "Gravidade: " << nomeGravidade(a.getGravidade()) << endl;
+        cout << "Diagnostico: " << a.getDiagnostico() << endl;
+        cout << "Observacoes: " << a.getObservacoes() << endl;
+
+        cout << "\n[A]nterior  [P]roximo  [S]air: ";
+        cin >> opcao;
+        opcao = toupper(opcao);
+
+        if (opcao == 'A') {
+            if (!historicoPaciente->anterior()) {
+                cout << "Ja esta no atendimento mais antigo.\n";
+            }
+        } else if (opcao == 'P') {
+            if (!historicoPaciente->proximo()) {
+                cout << "Ja esta no atendimento mais recente.\n";
+            }
+        }
+    } while (opcao != 'S');
 }
 
 // opcao 6: conta quantas vezes cada diagnostico aparece no historico do proprio paciente.
 void verRecorrencia() {
-    cout << "\n[TODO Paulo] Contar ocorrencias de cada diagnostico do paciente.\n";
+    string cpf;
+    cout << "\nCPF: ";
+    cin >> cpf;
+
+    Historico** historicoPonteiro = indiceHistoricos.buscar(cpf);
+    if (historicoPonteiro == nullptr || (*historicoPonteiro)->vazio()) {
+        cout << "Este paciente ainda nao tem atendimentos registrados.\n";
+        return;
+    }
+
+    Historico* historicoPaciente = *historicoPonteiro;
+
+    // conta quantas vezes cada diagnostico aparece. um vector<pair<string,int>> resolve
+    // aqui porque a lista e pequena (so os atendimentos DESSE paciente) - nao precisa da
+    // TabelaHash, que nem teria como listar as chaves que ela mesma guarda.
+    vector<pair<string,int>> contagem;
+
+    historicoPaciente->irParaInicio();
+    do {
+        Atendimento a = historicoPaciente->atual();
+        string diagnostico = a.getDiagnostico();
+
+        bool achou = false;
+        for (size_t i = 0; i < contagem.size(); i++) {
+            if (contagem[i].first == diagnostico) {
+                contagem[i].second++;
+                achou = true;
+                break;
+            }
+        }
+        if (!achou) {
+            contagem.push_back(make_pair(diagnostico, 1));
+        }
+    } while (historicoPaciente->proximo());
+
+    cout << "\n=== RECORRENCIA DE DIAGNOSTICOS (" << cpf << ") ===\n";
+    for (size_t i = 0; i < contagem.size(); i++) {
+        cout << "  " << contagem[i].first << ": " << contagem[i].second << "\n";
+    }
+}
+
+// le uma data dd/mm/aaaa e devolve no formato aaaammdd.
+int lerData(const string& rotulo) {
+    string texto;
+    while (true) {
+        cout << rotulo;
+        if (!getline(cin, texto)) {
+            return 0;
+        }
+        int numero = dataParaNumero(texto);
+        if (numero != 0) {
+            return numero;
+        }
+        cout << "  Use o formato dd/mm/aaaa, por exemplo 01/03/2026.\n";
+    }
+}
+
+// opcao 7: atendimentos entre duas datas, usando a arvore AVL.
+void consultarPorPeriodo() {
+    if (indiceDatas.quantidadeValores() == 0) {
+        cout << "\nNenhum atendimento registrado ainda.\n";
+        return;
+    }
+
+    cout << "\n";
+    int inicio = lerData("Data inicial (dd/mm/aaaa): ");
+    int fim = lerData("Data final (dd/mm/aaaa): ");
+    if (inicio == 0 || fim == 0) {
+        return;
+    }
+    if (fim < inicio) {
+        cout << "A data final e anterior a data inicial.\n";
+        return;
+    }
+
+    vector<Atendimento> encontrados = indiceDatas.buscarIntervalo(inicio, fim);
+
+    cout << "\n--- " << encontrados.size() << " atendimento(s) no periodo ---\n";
+    for (size_t i = 0; i < encontrados.size(); i++) {
+        Paciente* p = indicePacientes.buscar(encontrados[i].getCpfPaciente());
+        cout << encontrados[i].getData() << " | "
+             << left << setw(20) << (p == nullptr ? "(nao cadastrado)" : p->getNome()) << right << " | "
+             << left << setw(8) << nomeGravidade(encontrados[i].getGravidade()) << right << " | "
+             << encontrados[i].getDiagnostico() << "\n";
+    }
+
+    // altura da arvore e nos visitados, para mostrar a AVL funcionando.
+    int datas = indiceDatas.quantidadeChaves();
+    cout << "\nIndice por data: " << datas << " data(s), arvore com altura " << indiceDatas.altura()
+         << " (sem o balanceamento AVL, poderia chegar a " << datas << ").\n";
+    cout << "Nos visitados nesta consulta: " << indiceDatas.nosVisitados() << " de " << datas << ".\n";
 }
 
 // ============================================================
@@ -1241,7 +1459,7 @@ int main() {
 #endif
     int opcao;
 
-    // do-while em vez de while: garante que o menu aparece pelo menos uma vez antes de qualquer teste de saida.
+    // do-while: o menu aparece pelo menos uma vez.
     do {
         exibirMenu();
         opcao = lerOpcao();
@@ -1253,9 +1471,10 @@ int main() {
             case 4: consultarProntuario(); break;
             case 5: navegarHistorico();    break;
             case 6: verRecorrencia();      break;
-            case 7: verEstadoDaFila();     break;
-            case 8: relatorios();          break;
-            case 9: salvarCarregarDados(); break;
+            case 7: consultarPorPeriodo(); break;
+            case 8: verEstadoDaFila();     break;
+            case 9: relatorios();          break;
+            case 10: salvarCarregarDados(); break;
             case 0: cout << "\nEncerrando.\n"; break;
 
             // default trata qualquer numero fora das opcoes acima
