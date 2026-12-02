@@ -29,7 +29,7 @@ class Paciente{
     string getNome() const;
     int getIdade() const;
     string getTelefone() const;
-    // o "const" vem de constante, que indica que o metodo nao altera o objeto
+
 
     void setNome(const string& nome);
     void setIdade(int idade);

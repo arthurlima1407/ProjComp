@@ -8,6 +8,7 @@
 #include <ctime>
 #include <iomanip>
 #include <cctype>
+#include <cstdlib>
 #include "Gravidade.h"
 #include "Paciente.h"
 #include "Atendimento.h"
@@ -64,11 +65,28 @@ void exibirMenu() {
     cout << "  Opcao: ";
 }
 
+// se a entrada acabou (ctrl+z no windows, ctrl+d no linux), encerra o programa
+// em vez de repetir a mesma pergunta para sempre.
+void encerrarSeAcabou() {
+    if (cin.eof()) {
+        cout << "\nEntrada encerrada.\n";
+        exit(0);
+    }
+}
+
+// le uma linha do teclado; se a entrada acabou, encerra.
+void lerLinha(string& texto) {
+    if (!getline(cin, texto)) {
+        encerrarSeAcabou();
+    }
+}
+
 // le um numero do teclado. se o usuario digitar letra, limpa o erro do cin
 // e pergunta de novo, em vez de travar o menu.
 int lerOpcao() {
     int valor;
     while (!(cin >> valor)) {
+        encerrarSeAcabou();
         cin.clear();
         cin.ignore(10000, '\n');
         cout << "Entrada invalida. Digite um numero: ";
@@ -104,7 +122,7 @@ string lerCpf() {
     string cpf;
     while (true) {
         cout << "CPF: ";
-        getline(cin, cpf);
+        lerLinha(cpf);
 
         if (!apenasDigitos(cpf)) {
             cout << "  O CPF so pode conter numeros.\n";
@@ -123,7 +141,7 @@ string lerNome() {
     string nome;
     while (true) {
         cout << "Nome: ";
-        getline(cin, nome);
+        lerLinha(nome);
 
         bool temLetra = false;
         bool temDigito = false;
@@ -163,7 +181,7 @@ int lerIdade() {
     string texto;
     while (true) {
         cout << "Idade: ";
-        getline(cin, texto);
+        lerLinha(texto);
 
         if (!apenasDigitos(texto)) {
             cout << "  A idade so pode conter numeros.\n";
@@ -187,7 +205,7 @@ string lerTelefone() {
     string telefone;
     while (true) {
         cout << "Telefone: ";
-        getline(cin, telefone);
+        lerLinha(telefone);
 
         if (!apenasDigitos(telefone)) {
             cout << "  O telefone so pode conter numeros, sem espaco, parentese ou traco.\n";
@@ -299,7 +317,7 @@ bool confirmar(const string& pergunta) {
     string resposta;
     while (true) {
         cout << pergunta << " (S/N): ";
-        getline(cin, resposta);
+        lerLinha(resposta);
 
         if (resposta == "S" || resposta == "s") {
             return true;
@@ -475,7 +493,8 @@ void carregarAtendimentos() {
             continue;
         }
 
-        if (!dividirLinha(linha, campos, 5) || !apenasDigitos(campos[2])) {
+        // a gravidade tem um digito so (0 a 4); conferir o tamanho evita estouro no stoi.
+        if (!dividirLinha(linha, campos, 5) || !apenasDigitos(campos[2]) || campos[2].size() != 1) {
             invalidos++;
             continue;
         }
@@ -633,7 +652,7 @@ string lerTextoTriagem(string pergunta, bool obrigatorio){
     string texto;
     while(true){
         cout << pergunta;
-        getline(cin, texto);
+        lerLinha(texto);
         if(texto.find(';') != string::npos){
             cout << "Nao use ponto e virgula (;).\n";
             continue;
@@ -683,6 +702,7 @@ void realizarTriagem() {
     while(true){
     cout << "Insira o nivel de gravidade do paciente de acordo com o número de cada cor: \n0.Vermelho \n1.Laranja \n2.Amarelo \n3.Verde \n4.Azul\n";
     if(!(cin >> grav) || grav < 0 || grav > 4){
+        encerrarSeAcabou();     //Mateus: se a entrada acabou (Ctrl+Z), fecha o programa em vez de repetir a pergunta para sempre
         cout << "Insira um valor entre 0 e 4!\n";
         cin.clear();
         cin.ignore(1000, '\n');
@@ -741,6 +761,7 @@ void chamarProximo(){
     cout << "1. Chamada Padrão\n";
     cout << "2. Chamada Personalizada\n";
     if(!(cin >> op) || op < 1 || op > 2){
+        encerrarSeAcabou();     //Mateus: se a entrada acabou (Ctrl+Z), fecha o programa em vez de repetir a pergunta para sempre
         cout << "Escolha entre a opção 1 e 2!!\n";
         cin.clear();
         cin.ignore(1000, '\n');
@@ -771,6 +792,7 @@ void chamarProximo(){
             cout << "1. Chamar Paciente da Fila Normal!\n";
             cout << "2. Chamar Paciente da Fila Prioritária!\n";
             if(!(cin >> opchamada) || opchamada < 1 || opchamada > 2){
+                encerrarSeAcabou();
                 cout << "Escolha entre a opção 1 e 2!!\n";
                 cin.clear();
                 cin.ignore(1000, '\n');
@@ -1217,6 +1239,7 @@ void analiseDoencas(){
     cout << "3. Comparacao entre dias e previsao\n";
     cout << "0. Voltar\n";
     if(!(cin >> op) || op < 0 || op > 3){
+        encerrarSeAcabou();     //Mateus: se a entrada acabou (Ctrl+Z), fecha o programa em vez de repetir a pergunta para sempre
         cout << "Escolha entre a opção 0 e 3!!\n";
         cin.clear();
         cin.ignore(1000, '\n');
@@ -1266,6 +1289,7 @@ void relatoriosOrdenados(){
     cout << "3. Analise de doencas (ocorrencia, preparo e previsao)\n";
     cout << "0. Voltar\n";
     if(!(cin >> op) || op < 0 || op > 3){
+        encerrarSeAcabou();     //Mateus: se a entrada acabou (Ctrl+Z), fecha o programa em vez de repetir a pergunta para sempre
         cout << "Escolha entre a opção 0 e 3!!\n";
         cin.clear();
         cin.ignore(1000, '\n');
@@ -1342,6 +1366,7 @@ void navegarHistorico() {
 
         cout << "\n[A]nterior  [P]roximo  [S]air: ";
         cin >> opcao;
+        encerrarSeAcabou();
         opcao = toupper(opcao);
 
         if (opcao == 'A') {
